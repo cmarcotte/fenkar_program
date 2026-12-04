@@ -3,8 +3,7 @@ MODULE fenkar
 	IMPLICIT NONE
 
 	! dimension of the state
-	! Note: when nx*ny*nz*nv >= (256*256*8*3) = 1572864: segfault
-    	! extend stack size with `ulimit -s unlimited` at command line
+	! (state arrays are allocated on the heap in main, so no `ulimit -s` change is needed)
 	INTEGER, PARAMETER	:: nx = 512
 	INTEGER, PARAMETER	:: ny = 512
 	INTEGER, PARAMETER	:: nz = 1
@@ -46,9 +45,9 @@ CONTAINS
 
 	pi = 4.0*atan(1.0)
 	!$omp parallel do collapse(3) private(ix,iy,iz,xx,yy,zz,th)
-	DO ix = 1,nx
+	DO iz = 1,nz
 		DO iy = 1,ny
-			DO iz = 1,nz
+			DO ix = 1,nx
 				zz = real(iz)/real(nz)
 				yy = real(iy)/real(ny) - 0.5
 				xx = real(ix)/real(nx) - 0.5
@@ -121,29 +120,22 @@ CONTAINS
 	END SUBROUTINE write_state_der
 
 	SUBROUTINE update_state(x, dxdt, dt)
-	!$ use omp_lib
-
 	IMPLICIT NONE
-
-	! !ARGUMENTS:
-	REAL, INTENT(in)		:: dxdt(nx,ny,nz,nv) ! Time derivative
-	REAL, INTENT(inout)	:: x(nx,ny,nz,nv)    ! Model state
-	REAL, INTENT(in)		:: dt
-	INTEGER							:: ix,iy,iz,iv
-
-	! spatial loop(s) go here; parallelize with OpenMP?
-	!$omp parallel do simd collapse(4)
-	DO iv=1,3
-		DO ix = 1,nx
-			DO iy = 1,ny
-				DO iz = 1,nz
-					x(ix,iy,iz,iv) = x(ix,iy,iz,iv) + dt * dxdt(ix,iy,iz,iv)
+	REAL, INTENT(in)	:: dxdt(nx,ny,nz,nv)
+	REAL, INTENT(inout)	:: x(nx,ny,nz,nv)
+	REAL, INTENT(in)	:: dt
+	INTEGER	:: ix,iy,iz,iv
+	!$omp parallel do collapse(2) private(ix)
+	DO iv=1,nv
+		DO iz=1,nz
+			DO iy=1,ny
+				DO ix=1,nx
+					x(ix,iy,iz,iv) = x(ix,iy,iz,iv) + dt*dxdt(ix,iy,iz,iv)
 				END DO
 			END DO
 		END DO
 	END DO
-	!$omp end parallel do simd
-
+	!$omp end parallel do
 	END SUBROUTINE update_state
 
 	FUNCTION check_state(x, p) RESULT(cont)
@@ -158,9 +150,9 @@ CONTAINS
 		uv = p(12)
 		u = 0.0
 		!$omp parallel do reduction(max: u)
-			DO ix = 1,nx
+			DO iz = 1,nz
 				DO iy = 1,ny
-					DO iz = 1,nz
+					DO ix = 1,nx
 						u = MAX(x(ix,iy,iz,1), u)
 					END DO
 				END DO
@@ -192,113 +184,76 @@ CONTAINS
 	SUBROUTINE fenkar_dxdt(dxdt, x, p, t)	! Would be nice for (dxdt,x,p,t) signature for varying model params
 
 	! !DESCRIPTION:
-	! 	This subroutine computes the time derivative for the Fenton-Karma model
-
-	!$ use omp_lib
+	! 	This subroutine computes the time derivative for the Fenton-Karma model.
+	!	Loops run iz -> iy -> ix so the innermost loop is contiguous in memory
+	!	(Fortran is column-major) and vectorizes; boundary handling is hoisted
+	!	out of the inner loop and the Heaviside switches are branch-free.
 
 	IMPLICIT NONE
+	REAL, INTENT(out)	:: dxdt(nx,ny,nz,nv)
+	REAL, INTENT(in)	:: x(nx,ny,nz,nv)
+	REAL, INTENT(in)	:: p(13)
+	REAL, INTENT(in)	:: t
+	! p = (tsi, tv1m, tv2m, tvp, twm, twp, td, to, tr, xk, uc, uv, ucsi); reciprocals of time constants precomputed
+	REAL	:: rtsi, tv1m, tv2m, rtvp, rtwm, rtwp, rtd, rto, rtr, uc, uv, ucsi, D
+	REAL	:: u, v, w, hc, hv, hsi, lap(nx)
+	INTEGER	:: ix, iy, iz, jm, jp, km, kp
+	rtsi=1.0/p(1); tv1m=p(2); tv2m=p(3); rtvp=1.0/p(4); rtwm=1.0/p(5); rtwp=1.0/p(6)
+	rtd=1.0/p(7); rto=1.0/p(8); rtr=1.0/p(9); uc=p(11); uv=p(12); ucsi=p(13)
+	D = 0.0011/(0.02*0.02)	! (cm^2/ms)/(dx^2), dx = 0.02 cm
+	! NOTE: xk (p(10)) is unused: the Heaviside switch H is a sharp step, H(0) = 0.5.
 
-	! !ARGUMENTS:
-	REAL, INTENT(out)	:: dxdt(nx,ny,nz,nv) 	! Time derivative
-	REAL, INTENT(in)	:: x(nx,ny,nz,nv)    	! Model state
-	REAL, INTENT(in)	:: p(13)		! Model parameters
-	REAL, INTENT(in)	:: t    		! Model time
-	REAL							:: tsi, tv1m, tv2m, tvm, tvp, twm, twp
-	REAL							:: td, to, tr, xk, uc, uv, ucsi, dx, D
-	REAL							:: Isi, Iso, Ifi, Istim
-	INTEGER						:: ix,iy,iz
-
-	! assign model parameter values
-	tsi=p(1) 	!30.0
-	tv1m=p(2)	!1250.0
-	tv2m=p(3)	!19.6
-	tvp=p(4)	!3.33
-	twm=p(5)	!41.0
-	twp=p(6)	!870.0
-	td=p(7)	!0.25
-	to=p(8)	!12.5
-	tr=p(9)	!33.0
-	xk=p(10)	!10.0
-	uc=p(11)	!0.13
-	uv=p(12)	!0.04
-	ucsi=p(13)	!0.85
-	dx=0.02 	! cm
-	D=0.0011/(dx*dx)! (cm^2/ms) /(cm^2) = 1/ms
-
-	! spatial loop(s) go here; parallelize with OpenMP?
-	!$omp parallel do private(ix,iy,iz,Iso,Isi,Ifi,tvm,Istim)
-	DO ix = 1,nx
+	! Diffusion uses a simple no-flux condition (homogeneous von Neumann)
+	!	du(x=0,L,t)/dx = 0
+	! implemented by mirroring the neighbour across the boundary, with no fiber orientation.
+	! TODO: add (x,y) fiber orientation with depth z?
+	! This impacts the boundary conditions on each z-level:
+	!	(n.D.grad(u)) = [n_x,n_y,0]'*D*[u_x,u_y,u_z] = 0, for z=/=za,zb
+	!	(n.D.grad(u)) = [0,0,n_z]'*D*[u_x,u_y,u_z] = u_z = 0, for z=za,zb
+	! and impacts the diffusion stencil through the depth
+	!$omp parallel do collapse(2) private(ix,jm,jp,km,kp,lap,u,v,w,hc,hv,hsi)
+	DO iz = 1,nz
 		DO iy = 1,ny
-			DO iz = 1,nz
-
-				! Compute diffusion
-				! NOTE: this uses a simple no-flux condition (homogeneous von Neumann)
-				!	du(x=0,L,t)/dx = 0
-				! with no fiber orientation
-				! TODO: add (x,y) fiber orientation with depth z?
-				! This impacts the boundary conditions on each z-level:
-				!	(n.D.grad(u)) = [n_x,n_y,0]'*D*[u_x,u_y,u_z] = 0, for z=/=za,zb
-				!	(n.D.grad(u)) = [0,0,n_z]'*D*[u_x,u_y,u_z] = u_z = 0, for z=za,zb
-				! and impacts the diffusion stencil through the depth
-				IF (nx.gt.1) THEN
-					IF ((ix.gt.1) .AND. (ix.lt.nx)) THEN 	! not at boundary
-						dxdt(ix,iy,iz,1) = D*(x(ix-1,iy,iz,1) + x(ix+1,iy,iz,1) - 2*x(ix,iy,iz,1))
-					ELSEIF (ix.eq.1) THEN			! at left boundary
-						dxdt(ix,iy,iz,1) = D*(2*x(ix+1,iy,iz,1) - 2*x(ix,iy,iz,1))
-					ELSEIF (ix.eq.nx) THEN			! at right boundary
-						dxdt(ix,iy,iz,1) = D*(2*x(ix-1,iy,iz,1) - 2*x(ix,iy,iz,1))
-					ENDIF
-				ENDIF
-				IF (ny.gt.1) THEN
-					IF ((iy.gt.1) .AND. (iy.lt.ny)) THEN
-						dxdt(ix,iy,iz,1) = dxdt(ix,iy,iz,1) &
-						+ D*(x(ix,iy-1,iz,1) + x(ix,iy+1,iz,1) - 2*x(ix,iy,iz,1))
-					ELSEIF (iy.eq.1) THEN
-						dxdt(ix,iy,iz,1) = dxdt(ix,iy,iz,1) &
-						+ D*(2*x(ix,iy+1,iz,1) - 2*x(ix,iy,iz,1))
-					ELSEIF (iy.eq.ny) THEN
-						dxdt(ix,iy,iz,1) = dxdt(ix,iy,iz,1) &
-						+ D*(2*x(ix,iy-1,iz,1) - 2*x(ix,iy,iz,1))
-					ENDIF
-				ENDIF
-				IF (nz.gt.1) THEN
-					IF ((iz.gt.1) .AND. (iz.lt.nz)) THEN
-						dxdt(ix,iy,iz,1) = dxdt(ix,iy,iz,1) &
-						+ D*(x(ix,iy,iz-1,1) + x(ix,iy,iz+1,1) - 2*x(ix,iy,iz,1))
-					ELSEIF (iz.eq.1) THEN
-						dxdt(ix,iy,iz,1) = dxdt(ix,iy,iz,1) &
-						+ D*(2*x(ix,iy,iz+1,1) - 2*x(ix,iy,iz,1))
-					ELSEIF (iz.eq.nz) THEN
-						dxdt(ix,iy,iz,1) = dxdt(ix,iy,iz,1) &
-						+ D*(2*x(ix,iy,iz-1,1) - 2*x(ix,iy,iz,1))
-					ENDIF
-				ENDIF
-
-				! tvm
-				tvm = tv1m*H(uv-x(ix,iy,iz,1),100.0) + tv2m*H(x(ix,iy,iz,1)-uv,100.0)
-
-				! Istim
-				dxdt(ix,iy,iz,1) = dxdt(ix,iy,iz,1) + 0.0 & ! 0.05*sin(t)**500.0
-				! Isi
-				- -x(ix,iy,iz,3)*H(x(ix,iy,iz,1)-ucsi,xk)/tsi &
-				! Iso
-				- x(ix,iy,iz,1)*H(uc-x(ix,iy,iz,1),100.0)/to &
-				- H(x(ix,iy,iz,1)-uc,100.0)/tr &
-				! Ifi
-				- -x(ix,iy,iz,2)*H(x(ix,iy,iz,1)-uc,100.0)*(1.0-x(ix,iy,iz,1))*(x(ix,iy,iz,1)-uc)/td
-
-				! update dx/dt
-				!dxdt(ix,iy,iz,1) = Istim - Isi - Iso - Ifi
-				dxdt(ix,iy,iz,2) = H(uc-x(ix,iy,iz,1),100.0)*(1.0-x(ix,iy,iz,2))/tvm &
-				 - H(x(ix,iy,iz,1)-uc,100.0)*x(ix,iy,iz,2)/tvp
-				dxdt(ix,iy,iz,3) = H(uc-x(ix,iy,iz,1),100.0)*(1.0-x(ix,iy,iz,3))/twm &
-				 - H(x(ix,iy,iz,1)-uc,100.0)*x(ix,iy,iz,3)/twp
-
+			! mirrored (no-flux) neighbours, resolved once per row
+			jm = iy-1; IF (iy == 1)  jm = 2
+			jp = iy+1; IF (iy == ny) jp = ny-1
+			km = iz-1; IF (iz == 1)  km = 2
+			kp = iz+1; IF (iz == nz) kp = nz-1
+			! x-direction (interior vectorizes; two boundary points scalar)
+			IF (nx > 1) THEN
+				DO ix = 2,nx-1
+					lap(ix) = x(ix-1,iy,iz,1) + x(ix+1,iy,iz,1) - 2.0*x(ix,iy,iz,1)
+				END DO
+				lap(1)  = 2.0*(x(2,iy,iz,1)    - x(1,iy,iz,1))
+				lap(nx) = 2.0*(x(nx-1,iy,iz,1) - x(nx,iy,iz,1))
+			ELSE
+				lap = 0.0
+			END IF
+			IF (ny > 1) THEN
+				DO ix = 1,nx
+					lap(ix) = lap(ix) + x(ix,jm,iz,1) + x(ix,jp,iz,1) - 2.0*x(ix,iy,iz,1)
+				END DO
+			END IF
+			IF (nz > 1) THEN
+				DO ix = 1,nx
+					lap(ix) = lap(ix) + x(ix,iy,km,1) + x(ix,iy,kp,1) - 2.0*x(ix,iy,iz,1)
+				END DO
+			END IF
+			! reaction terms, branch-free (same Heaviside convention: H(0)=0.5)
+			!	dudt = D lap(u) - (Ifi + Iso + Isi),  Istim = 0
+			DO ix = 1,nx
+				u = x(ix,iy,iz,1); v = x(ix,iy,iz,2); w = x(ix,iy,iz,3)
+				hc  = merge(1.0, merge(0.5, 0.0, u == uc),   u > uc)
+				hv  = merge(1.0, merge(0.5, 0.0, u == uv),   u > uv)
+				hsi = merge(1.0, merge(0.5, 0.0, u == ucsi), u > ucsi)
+				dxdt(ix,iy,iz,1) = D*lap(ix) + w*hsi*rtsi - u*(1.0-hc)*rto - hc*rtr &
+					+ v*hc*(1.0-u)*(u-uc)*rtd
+				dxdt(ix,iy,iz,2) = (1.0-hc)*(1.0-v)/(tv1m*(1.0-hv) + tv2m*hv) - hc*v*rtvp
+				dxdt(ix,iy,iz,3) = (1.0-hc)*(1.0-w)*rtwm - hc*w*rtwp
 			END DO
 		END DO
 	END DO
 	!$omp end parallel do
-
 	END SUBROUTINE fenkar_dxdt
 
 END MODULE fenkar
