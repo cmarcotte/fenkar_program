@@ -1,10 +1,11 @@
 using Printf, ProgressBars, DelimitedFiles, GLMakie, LinearAlgebra, HDF5
 include(joinpath(@__DIR__, "..", "src", "common.jl"))
 
-const dt = 5.0 		# ms
 const uth = 0.5	# ucsi
 
-function volumeMakie(times; shape = (200, 200, 1, 3), dt = dt)
+function volumeMakie(times; shape = (200, 200, 1, 3))
+
+	run = openRun(runFile(shape[1], shape[2], shape[3]))
 	
 	x = rand(Float32,shape...);
 	
@@ -28,21 +29,22 @@ function volumeMakie(times; shape = (200, 200, 1, 3), dt = dt)
 
 	record(fig, joinpath(DATA_DIR, "volumeMakie.mp4"), ProgressBar(times); framerate=30) do t
 		try
-			fname = @sprintf("%s/fenkar_%3d_%3d_%3d_%4d.dat",OUT_DIR,shape[1],shape[2],shape[3],t)
-			#print("Reading from $(fname):\n")
-			readFile!(x, fname)
-			tit.text[] = L"$t = %$(dt*(t-first(times)))$ [ms]"
+			readFrame!(x, run, t)
+			tit.text[] = L"$t = %$(run.t[t] - run.t[first(times)])$ [ms]"
 			U[] = x[:,:,:,1]
 			V[] = x[:,:,:,2]
 			W[] = x[:,:,:,3]
 		catch
 		end
 	end
+	close(run)
 	
 	return nothing
 end
 
-function heatmapsMakie(times; shape = (200, 200, 1, 3), dt = dt)
+function heatmapsMakie(times; shape = (200, 200, 1, 3))
+
+	run = openRun(runFile(shape[1], shape[2], shape[3]))
 
 	x = rand(Float32,shape...);
 	
@@ -78,10 +80,8 @@ function heatmapsMakie(times; shape = (200, 200, 1, 3), dt = dt)
 	traces = []
 	traceInds = CartesianIndex(Tuple(rand(1:shape[i]) for i in 1:length(shape)-1))
 	record(fig, joinpath(DATA_DIR, "heatmapsMakie.mp4"), ProgressBar(times); framerate=30) do t
-		fname = @sprintf("%s/fenkar_%3d_%3d_%3d_%4d.dat",OUT_DIR,shape[1],shape[2],shape[3],t)
-		#print("Reading from $(fname):\n")
-		readFile!(x, fname)
-		tit.text[] = L"$t = %$(dt*(t-first(times)))$ [ms]"
+		readFrame!(x, run, t)
+		tit.text[] = L"$t = %$(run.t[t] - run.t[first(times)])$ [ms]"
 		for (j,z) in enumerate(Zs)
 			us[j][] = x[:,:,z,1]
 			vs[j][] = x[:,:,z,2]
@@ -91,11 +91,14 @@ function heatmapsMakie(times; shape = (200, 200, 1, 3), dt = dt)
 	end
 	
 	traces = reduce(hcat,traces)
+	close(run)
 	
 	return transpose(traces)
 end
 
-function voltageMakie(times; shape = (200, 200, 1, 3), dt = dt)
+function voltageMakie(times; shape = (200, 200, 1, 3))
+
+	run = openRun(runFile(shape[1], shape[2], shape[3]))
 
 	x = rand(Float32,shape...);
 	dx= similar(x);
@@ -127,25 +130,26 @@ function voltageMakie(times; shape = (200, 200, 1, 3), dt = dt)
 	resize_to_layout!(fig)
 
 	record(fig, joinpath(DATA_DIR, "voltageMakie.mp4"), ProgressBar(times); framerate=30) do t
-		fname = @sprintf("%s/fenkar_%3d_%3d_%3d_%4d.dat",OUT_DIR,shape[1],shape[2],shape[3],t)
-		#print("Reading from $(fname):\n")
-		readFile!(x, dx, fname)
-		tit.text[] = L"$t = %$(dt*(t-first(times)))$ [ms]"
+		readFrame!(x, dx, run, t)
+		tit.text[] = L"$t = %$(run.t[t] - run.t[first(times)])$ [ms]"
 		for (j,z) in enumerate(Zs)
 			us[j][] = x[:,:,z,1]
 			dus[j][] = dx[:,:,z,1]
 		end
 	end
+	close(run)
 	return nothing
 end
 
-function tracesMakie(times, traces; shape = (200, 200, 1, 3), dt = dt)
+function tracesMakie(times, traces; shape = (200, 200, 1, 3))
+
+	ts = openRun(r -> r.t[times] .- r.t[first(times)], runFile(shape[1], shape[2], shape[3]))
 
 	var = ["u","v","w"]
 	fig = Figure(size = (1200,400))
 	ax = Axis(fig[1,1], width=1100, height=300; xlabel=L"$ t $ [ms]")
 	for n in 1:3
-		lines!(ax, dt.*(times.-first(times)), traces[:,n], label=L"%$(var[n])")
+		lines!(ax, ts, traces[:,n], label=L"%$(var[n])")
 	end
 	fig[0,1] = Legend(fig, ax, "", framevisible = false, nbanks=3)
 	resize_to_layout!(fig)
@@ -154,7 +158,7 @@ function tracesMakie(times, traces; shape = (200, 200, 1, 3), dt = dt)
 	return nothing
 end
 
-function compute_cores(x, dx, t; uth = uth, dt = dt)
+function compute_cores(x, dx, t; uth = uth)
 	
 	u = view( x,:,:,1,1)
 	v = view( x,:,:,1,2)
@@ -275,8 +279,9 @@ function debugPlot(u, du; uth=0.5f0)
 	save(joinpath(DATA_DIR, "test.png"), fig, px_per_unit = 4)
 end
 
-function find_cores(times; shape = (200, 200, 1, 3), uth = uth, dt = dt)
+function find_cores(times; shape = (200, 200, 1, 3), uth = uth)
 	
+	run = openRun(runFile(shape[1], shape[2], shape[3]))
 	# frames are independent: process them in parallel (julia -t auto),
 	# one read buffer per task, results stored per frame to keep time order
 	perFrame = Vector{Vector{NTuple{3,Float32}}}(undef, length(times))
@@ -291,26 +296,25 @@ function find_cores(times; shape = (200, 200, 1, 3), uth = uth, dt = dt)
 			du = view(dx,:,:,1,1)
 			for i in idx
 				t = times[i]
-				fname = @sprintf("%s/fenkar_%3d_%3d_%3d_%4d.dat",OUT_DIR,shape[1],shape[2],shape[3],t)
-				readFile!(x, dx, fname)
+				readFrame!(x, dx, run, t)
 				
 				cs0 = computeLevels(du, 0.0f0)
 				cs1 = computeLevels(u, Float32(uth))
 				
-				perFrame[i] = contourIntersections!(NTuple{3,Float32}[], cs0, cs1, Float32(t*dt))
+				perFrame[i] = contourIntersections!(NTuple{3,Float32}[], cs0, cs1, run.t[t])
 				lock(() -> update(pbar), plock)
 			end
 		end
 	end
 	foreach(wait, tasks)
+	close(run)
 	return reduce(vcat, perFrame)
 end
 	
 function main()
 
-	times = 1:4000
-	
 	shape = parse.(Int, ARGS[1:end]); push!(shape, 3)
+	times = 1:openRun(nframes, runFile(shape[1], shape[2], shape[3]))
 	
 	#volumeMakie(times; shape = shape)
 	#traces = heatmapsMakie(times; shape = shape)

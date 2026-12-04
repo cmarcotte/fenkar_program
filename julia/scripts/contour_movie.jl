@@ -1,22 +1,19 @@
 using Printf, ProgressBars, DelimitedFiles, GLMakie, LinearAlgebra, HDF5
 include(joinpath(@__DIR__, "..", "src", "common.jl"))
 
-const dt = 5.0 		# ms
-const dh = 0.02		# cm
-
 function contours_3D()
 	
-	stateDir = OUT_DIR
-	times = 1:512
+	run = openRun(runFile(512, 512, 1))
+	times = 1:min(512, nframes(run))
 	shape = (512,512,length(times),3)
 	
 	x = zeros(Float32,shape...);
 	dx= zeros(Float32,shape...);
 		
 	for t in ProgressBar(times)
-		fname = @sprintf("%s/fenkar_%3d_%3d_%3d_%4d.dat",stateDir,shape[1],shape[2],1,t)
-		readFile!(view(x,:,:,t,:), view(dx,:,:,t,:), fname)
+		readFrame!(view(x,:,:,t,:), view(dx,:,:,t,:), run, t)
 	end
+	close(run)
 	with_theme(theme_latexfonts()) do
 		fig = Figure(size=(600,1200))
 		ga = fig[1,1] = GridLayout()
@@ -36,9 +33,9 @@ end
 	
 function main()
 
-	stateDir = OUT_DIR
-	times = 1:4000
 	shape = (512,512,1,3)
+	run = openRun(runFile(shape[1], shape[2], shape[3]))
+	times = 1:nframes(run)
 	
 	x = rand(Float32,shape...);
 	dx= rand(Float32,shape...);
@@ -50,8 +47,7 @@ function main()
 	tt = Observable(1)
 	
 	on(tt) do t
-		fname = @sprintf("%s/fenkar_%3d_%3d_%3d_%4d.dat",stateDir,shape[1],shape[2],shape[3],t)
-		readFile!(x, dx, fname)
+		readFrame!(x, dx, run, t)
 		 u[] =  x[:,:,1,1]
 		du[] = dx[:,:,1,1]
 		dv[] = dx[:,:,1,2]
@@ -71,20 +67,21 @@ function main()
 		Colorbar(ga[1,:,Left()]; vertical = true, flipaxis = true, colorrange=(0,1), colormap=:Oranges, label=labs[1])
 		hidedecorations!(axs)
 		# Iterate through time
-		record(fig, "/media/data/core datasets/2d_contours.mkv", ProgressBar(1:4000); framerate=60) do n
+		record(fig, "/media/data/core datasets/2d_contours.mkv", ProgressBar(times); framerate=60) do n
 			tt[] = n
-			tit.text[] = L"$t = %$(dt*tt[])$ [ms]"
+			tit.text[] = L"$t = %$(run.t[tt[]])$ [ms]"
 		end
 	end
+	close(run)
 	return nothing
 end
 	
 	
 function vecField3D()
 
-	stateDir = OUT_DIR
-	times = 1:4000
 	shape = (512,512,1,3)
+	run = openRun(runFile(shape[1], shape[2], shape[3]))
+	times = 1:nframes(run)
 	
 	x  = rand(Float32,shape...);
 	u  = Observable( x[:,:,1,1][:])
@@ -98,8 +95,7 @@ function vecField3D()
 	tt = Observable(1)
 	
 	on(tt) do t
-		fname = @sprintf("%s/fenkar_%3d_%3d_%3d_%4d.dat",stateDir,shape[1],shape[2],shape[3],t)
-		readFile!(x, dx, fname)
+		readFrame!(x, dx, run, t)
 		 u[] =  x[:,:,1,1][:]
 		 v[] =  x[:,:,1,2][:]
 		 w[] =  x[:,:,1,3][:]
@@ -129,9 +125,10 @@ function vecField3D()
 		# Iterate through time
 		record(fig, "/media/data/core datasets/3d_vect.mkv", ProgressBar(times); framerate=10) do n
 			tt[] = n
-			tit.text[] = L"$t = %$(dt*tt[])$ [ms]"
+			tit.text[] = L"$t = %$(run.t[tt[]])$ [ms]"
 		end
 	end
+	close(run)
 	return nothing
 end
 	

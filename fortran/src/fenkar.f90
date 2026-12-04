@@ -7,7 +7,15 @@ MODULE fenkar
 	INTEGER, PARAMETER	:: nx = 512
 	INTEGER, PARAMETER	:: ny = 512
 	INTEGER, PARAMETER	:: nz = 1
-	INTEGER, PARAMETER:: nv = 3
+	INTEGER, PARAMETER	:: nv = 3
+
+	! spatial discretization (also written to the HDF5 output)
+	REAL, PARAMETER		:: dh   = 0.02		! grid spacing [cm]
+	REAL, PARAMETER		:: Diff = 0.0011	! diffusivity [cm^2/ms]
+
+	! names of the model parameter vector p(13), in order
+	CHARACTER(len=4), PARAMETER :: pnames(13) = [CHARACTER(len=4) :: &
+		'tsi', 'tv1m', 'tv2m', 'tvp', 'twm', 'twp', 'td', 'to', 'tr', 'xk', 'uc', 'uv', 'ucsi']
 
 CONTAINS
 
@@ -200,7 +208,7 @@ CONTAINS
 	INTEGER	:: ix, iy, iz, jm, jp, km, kp
 	rtsi=1.0/p(1); tv1m=p(2); tv2m=p(3); rtvp=1.0/p(4); rtwm=1.0/p(5); rtwp=1.0/p(6)
 	rtd=1.0/p(7); rto=1.0/p(8); rtr=1.0/p(9); uc=p(11); uv=p(12); ucsi=p(13)
-	D = 0.0011/(0.02*0.02)	! (cm^2/ms)/(dx^2), dx = 0.02 cm
+	D = Diff/(dh*dh)	! (cm^2/ms)/(cm^2) = 1/ms
 	! NOTE: xk (p(10)) is unused: the Heaviside switch H is a sharp step, H(0) = 0.5.
 
 	! Diffusion uses a simple no-flux condition (homogeneous von Neumann)

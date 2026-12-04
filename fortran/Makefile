@@ -3,7 +3,7 @@
 #   make                  release build  -> build/release/fenkar (+ build/fenkar symlink)
 #   make debug            bounds/FPE-checked build -> build/debug/fenkar
 #   make profile          -O2 -g build for MAQAO/perf -> build/profile/fenkar
-#   make run              build + run from $(RUNDIR) (writes $(RUNDIR)/out/*.dat)
+#   make run              build + run from $(RUNDIR) (writes $(RUNDIR)/out/fenkar_<nx>_<ny>_<nz>.h5)
 #   make help             list targets and variables
 #
 # Variables may be overridden on the command line, e.g.
@@ -46,7 +46,7 @@ TARGET   := $(BUILDDIR)/fenkar
 LINK     := build/fenkar
 
 # Order matters only for documentation; real ordering comes from the deps below.
-SRCS := $(SRCDIR)/fenkar.f90 $(SRCDIR)/main.f90
+SRCS := $(SRCDIR)/fenkar.f90 $(SRCDIR)/fenkar_h5.f90 $(SRCDIR)/main.f90
 OBJS := $(patsubst $(SRCDIR)/%.f90,$(BUILDDIR)/%.o,$(SRCS))
 
 # ---------------------------------------------------------------------------
@@ -61,6 +61,15 @@ FFLAGS_profile := -O2 -g -march=native -fno-omit-frame-pointer
 
 FFLAGS  := $(FFLAGS_COMMON) $(FFLAGS_$(BUILD))
 LDFLAGS ?=
+
+# HDF5 (Fortran bindings). Defaults use pkg-config (Debian/Ubuntu: libhdf5-dev);
+# on clusters, `module load hdf5` and override, e.g.
+#   make HDF5_FFLAGS=-I$$HDF5_DIR/include HDF5_LIBS="-L$$HDF5_DIR/lib -lhdf5_fortran -lhdf5"
+HDF5_PC     ?= $(firstword $(foreach p,hdf5-serial hdf5,$(shell pkg-config --exists $(p) 2>/dev/null && echo $(p))))
+HDF5_FFLAGS ?= $(if $(HDF5_PC),$(shell pkg-config --cflags $(HDF5_PC)))
+HDF5_LIBS   ?= $(if $(HDF5_PC),$(shell pkg-config --libs-only-L $(HDF5_PC))) -lhdf5_fortran -lhdf5
+FFLAGS  += $(HDF5_FFLAGS)
+LDFLAGS += $(HDF5_LIBS)
 
 ifeq ($(OPENMP),1)
   FFLAGS  += -fopenmp
@@ -96,9 +105,10 @@ $(LINK): $(TARGET)
 $(BUILDDIR)/%.o: $(SRCDIR)/%.f90 | $(BUILDDIR)
 	$(FC) $(FFLAGS) -c -o $@ $<
 
-# Module dependencies: main.f90 USEs module fenkar (fenkar.mod is written
-# alongside fenkar.o in $(BUILDDIR)).
-$(BUILDDIR)/main.o: $(BUILDDIR)/fenkar.o
+# Module dependencies (the .mod files are written alongside the .o files in
+# $(BUILDDIR)): fenkar_h5 USEs fenkar; main USEs fenkar and fenkar_h5.
+$(BUILDDIR)/fenkar_h5.o: $(BUILDDIR)/fenkar.o
+$(BUILDDIR)/main.o: $(BUILDDIR)/fenkar.o $(BUILDDIR)/fenkar_h5.o
 
 # Rebuild everything if the Makefile (and thus flags) change.
 $(OBJS): Makefile

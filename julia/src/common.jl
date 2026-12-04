@@ -6,6 +6,68 @@
 const DATA_DIR = normpath(joinpath(@__DIR__, "..", "..", "data"))
 const OUT_DIR  = joinpath(DATA_DIR, "out")
 
+using HDF5
+
+# ---------------------------------------------------------------------------
+# Simulation runs (HDF5, one file per run, written by fortran/src/fenkar_h5.f90)
+#
+#   /x, /dxdt   Float32 (nx, ny, nz, nv, nframes)
+#   /t          Float32 (nframes), model time of each frame [ms]
+#   /params     attributes: model parameters (tsi ... ucsi, p) and numerics
+#               (dt, dt_write, write_every, TT, t0, dx, D, nx, ny, nz, nv)
+# ---------------------------------------------------------------------------
+
+# Default path of the run file for a given grid size.
+runFile(nx, ny, nz) = joinpath(OUT_DIR, "fenkar_$(nx)_$(ny)_$(nz).h5")
+
+struct FenkarRun
+	path::String
+	file::HDF5.File
+	x::HDF5.Dataset
+	dxdt::HDF5.Dataset
+	t::Vector{Float32}				# model time of each frame [ms]
+	params::Dict{String,Any}		# all attributes of /params
+end
+
+# Read all attributes of an HDF5 object into a Dict.
+readAttributes(obj) = Dict{String,Any}(k => read_attribute(obj, k) for k in keys(HDF5.attributes(obj)))
+
+function openRun(path::AbstractString = runFile(512, 512, 1))
+	f = h5open(path, "r")
+	return FenkarRun(path, f, f["x"], f["dxdt"], read(f["t"]), readAttributes(f["params"]))
+end
+openRun(f::Function, args...) = (r = openRun(args...); try f(r) finally close(r) end)
+Base.close(r::FenkarRun) = close(r.file)
+
+nframes(r::FenkarRun) = length(r.t)
+frameShape(r::FenkarRun) = size(r.x)[1:4]		# (nx, ny, nz, nv)
+
+# Read frame k into preallocated arrays (any array or view with nx*ny*nz*nv elements).
+# HDF5.jl serializes library calls, so this is safe to call from several threads.
+readFrame!(x, r::FenkarRun, k::Integer) = (copyto!(x, r.x[:, :, :, :, k]); nothing)
+function readFrame!(x, dx, r::FenkarRun, k::Integer)
+	copyto!(x,  r.x[:, :, :, :, k])
+	copyto!(dx, r.dxdt[:, :, :, :, k])
+	return nothing
+end
+
+# Copy run parameters into group `name` of an output file/group, plus extra attributes.
+function writeParams(parent, params::AbstractDict; name = "params", extra...)
+	g = create_group(parent, name)
+	for (k, v) in params
+		HDF5.attributes(g)[k] = v
+	end
+	for (k, v) in extra
+		HDF5.attributes(g)[String(k)] = v
+	end
+	return g
+end
+
+# ---------------------------------------------------------------------------
+# Legacy: per-snapshot Fortran unformatted files (fenkar_<nx>_<ny>_<nz>_<k>.dat)
+# written by earlier versions of the solver.
+# ---------------------------------------------------------------------------
+
 # Read a Fortran unformatted state file written by write_state (x only).
 # The leading Float32 is the Fortran record marker.
 function readFile!(x, fname)

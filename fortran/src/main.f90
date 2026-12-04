@@ -2,15 +2,16 @@ PROGRAM main
 
 !$ use omp_lib
 USE fenkar
+USE fenkar_h5
 
 IMPLICIT NONE
 
 	REAL							:: dt, TT, t0	! time-step, time interval, initial time
 	REAL							:: t		! current time
 	INTEGER						:: it, Nt, wt	! iteration, time-steps, write interval
-	REAL, ALLOCATABLE				:: dxdt(:,:,:,:), x(:,:,:,:) ! fields (heap: no stack-size limit)
-	CHARACTER(len=36)	:: FNAME
-	CHARACTER(len=36)	:: FINIT
+	REAL, ALLOCATABLE			:: dxdt(:,:,:,:), x(:,:,:,:) ! fields (heap: no stack-size limit)
+	CHARACTER(len=64)			:: FOUT	! HDF5 output file (one per run)
+	CHARACTER(len=36)			:: FINIT
 	REAL							:: p(13)	! parameter vector
 	INTEGER						:: ix, iy, iz	! iteration
 	LOGICAL						:: cont
@@ -23,7 +24,7 @@ IMPLICIT NONE
 	! set number of time-steps
 	Nt = Int(ceiling(TT/dt))	! Use Ceil because dt_true < dt_in is okay, dt_true > dt_in is not
 	dt = TT/Nt								! update dt_in <- dt_true
-	wt = Int(ceiling(1.0/dt))	! wt*dt == time interval
+	wt = Int(ceiling(3.0/dt))	! wt*dt == time interval
 
 	! print out how large the system is and how long we're integrating
 	!PRINT *, 'Domain is: (', nx, ', ', ny, ', ', nz, '), Timespan: ', TT, ', timestep: ', dt
@@ -41,10 +42,13 @@ IMPLICIT NONE
 	!CALL read_state(x, FINIT)
 	CALL init_state(x,p)
 
+	! one HDF5 file per run, holding all parameters and every frame
+	WRITE (FOUT, '(A,I0,A,I0,A,I0,A)') './out/fenkar_', nx, '_', ny, '_', nz, '.h5'
+	PRINT *, 'Writing: ', TRIM(FOUT)
+	CALL h5_run_open(TRIM(FOUT), p, dt, wt*dt, wt, TT, t0)
+
 	it=0
 	cont = .TRUE.				! continue unless check_state says otherwise
-!	WRITE (FNAME, '(A13,I3,A1,I3,A1,I3,A1,I4,A4)') './out/fenkar_', nx, '_', ny, '_', nz, '_', int(it/wt), '.dat' ! 6+7+4+1+4+1+4+1+4+4=36
-!	CALL write_state(x, FNAME)
 
 	! temporal loop goes here; this is serial (parallel-in-time solvers are a research project)
 	DO it=1,Nt
@@ -56,9 +60,7 @@ IMPLICIT NONE
 			! print progress
 			PRINT * , 't=', t!, 't+dt=', t+dt, ' (it-1)*dt=', (it-1)*dt
 
-			WRITE (FNAME, '(A13,I3,A1,I3,A1,I3,A1,I4,A4)') './out/fenkar_', nx, '_', ny, '_', nz, '_', int(it/wt), '.dat' ! 6+7+4+1+4+1+4+1+4+4=36
-!			CALL write_state(x, FNAME)
-			CALL write_state_der(x, dxdt, FNAME)
+			CALL h5_run_append(x, dxdt, t)		! append frame to the run's HDF5 file
 
 			cont = check_state(x, p)
 		END IF
@@ -70,6 +72,6 @@ IMPLICIT NONE
 
 	END DO
 	! ending clean up
-	! ideally we would write the final state of x=(u,v,w) to a file
+	CALL h5_run_close()
 
 END PROGRAM main
