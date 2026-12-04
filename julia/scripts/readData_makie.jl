@@ -154,26 +154,6 @@ function tracesMakie(times, traces; shape = (200, 200, 1, 3), dt = dt)
 	return nothing
 end
 
-struct PairIterator{T}
-    it::Vector{T}
-end
-
-# Required method
-function Base.iterate(p::PairIterator, i::Int=1)
-    l = length(p.it)
-    if i >= l
-        return nothing
-    else
-        j = i+1
-        return (p.it[i], p.it[j]), i+1
-    end
-end
-
-# Important optional methods
-Base.eltype(::Type{PairIterator{T}}) where {T} = Tuple{T,T}
-Base.length(p::PairIterator) = length(p.it)-1
-
-
 function compute_cores(x, dx, t; uth = uth, dt = dt)
 	
 	u = view( x,:,:,1,1)
@@ -193,17 +173,17 @@ function compute_cores(x, dx, t; uth = uth, dt = dt)
 	cs1 = Makie.Contours.contours(1:size(x,1),1:size(x,2), u,[uth])
 	
 	intersects = Vector{NTuple{2,Float32}}(undef,0)
-	iterateVertices!(intersects, cs0, cs1, t*dt)
+	contourIntersections!(intersects, cs0, cs1)
 	
 	return intersects
 end
 
-function append_cores!(cores::Vector{NTuple{4,Float32}}, u, du, t; uth=0.5)
+function append_cores!(cores::Vector{NTuple{3,Float32}}, u, du, t; uth=0.5)
 	  
   cs0 = Makie.Contours.contours(1:size(u,1),1:size(u,2),du,[0.0])
 	cs1 = Makie.Contours.contours(1:size(u,1),1:size(u,2), u,[uth])
   
-  iterateVertices!(cores, cs0, cs1, t)
+  contourIntersections!(cores, cs0, cs1, Float32(t))
   return nothing
 end
   
@@ -254,162 +234,10 @@ function adapt!(r::Rectangle{T}, vs::Vector{NTuple{2,T}}) where T <: Real
 end
 
 
-function computeIntersects!(intersects::Vector{NTuple{2,T}}, cs0, cs1) where T <: Number
-	
-	A = zeros(T,4,4)
-	A[[1,2],3] .= T(-1.0)
-	A[[3,4],4] .= T(-1.0)
-	B = zeros(T,4)
-	X = zeros(T,4)
-	
-	r0 = Rectangle(T(0.0), T(1.0), T(0.0), T(1.0))
-	r1 = Rectangle(T(0.0), T(1.0), T(0.0), T(1.0))
-	
-	r00 = Rectangle(T(0.0), T(1.0), T(0.0), T(1.0))
-	r11 = Rectangle(T(0.0), T(1.0), T(0.0), T(1.0))
-		
-	# iterate over levels
-	for c0 in cs0.contours, c1 in cs1.contours 		# O(c^2)
-		
-		# iterate over isolated lines
-		for l0 in c0.lines
-			adapt!(r0, l0.vertices)			
-			
-			for l1 in c1.lines												# O(l^2)
-				adapt!(r1, l1.vertices)
-				
-				# iterate over vertices on each line only if the bounding boxes for l0 and l1 intersect:
-				if rectIntersection(r0, r1)							# O(v^2)
-					
-					# compute intersections
-					for (p00, p01) in PairIterator(l0.vertices)				
-						
-						r00.left 		= min(p00[1], p01[1])
-						r00.right 	= max(p00[1], p01[1])
-						r00.bottom 	= min(p00[2], p01[2])
-						r00.top 		= max(p00[2], p01[2])
-						
-						
-						for (q00, q01) in PairIterator(l1.vertices)
-																					
-							r11.left 		= min(q00[1], q01[1])
-							r11.right 	= max(q00[1], q01[1])
-							r11.bottom 	= min(q00[2], q01[2])
-							r11.top 		= max(q00[2], q01[2])
-							
-							
-							if rectIntersection(r00,r11)
-								#print("\t $(r00)\n")
-								#print("\t\t $(r11)\n")
-								
-								A[1,1] = (p01[1]-p00[1])
-								A[2,2] = (q01[1]-q00[1])
-								A[3,1] = (p01[2]-p00[2])
-								A[4,2] = (q01[2]-q00[2])
-								B[1] = -p00[1]							
-								B[2] = -q00[1]
-								B[3] = -p00[2]
-								B[4] = -q00[2]
-								
-								try
-									X .= A\B
-									if 0 <= X[1] && X[1] < 1.0 && 0 <= X[2] && X[2] < 1
-										push!(intersects, (X[3], X[4]))
-									end
-								catch
-									@warn "Parallel segments!"
-									X .= T(NaN)
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-	end
-	return nothing
-end
-
-function computeIntersects!(intersects::Vector{NTuple{3,T}}, cs0, cs1, t::T) where T <: Number
-	
-	A = zeros(T,4,4)
-	A[[1,2],3] .= T(-1.0)
-	A[[3,4],4] .= T(-1.0)
-	B = zeros(T,4)
-	X = zeros(T,4)
-	
-	r0 = Rectangle(T(0.0), T(1.0), T(0.0), T(1.0))
-	r1 = Rectangle(T(0.0), T(1.0), T(0.0), T(1.0))
-	
-	r00 = Rectangle(T(0.0), T(1.0), T(0.0), T(1.0))
-	r11 = Rectangle(T(0.0), T(1.0), T(0.0), T(1.0))
-		
-	# iterate over levels
-	for c0 in cs0.contours, c1 in cs1.contours 		# O(c^2)
-		
-		# iterate over isolated lines
-		for l0 in c0.lines
-			adapt!(r0, l0.vertices)			
-			
-			for l1 in c1.lines												# O(l^2)
-				adapt!(r1, l1.vertices)
-				
-				# iterate over vertices on each line only if the bounding boxes for l0 and l1 intersect:
-				if rectIntersection(r0, r1)							# O(v^2)
-					
-					# compute intersections
-					for (p00, p01) in PairIterator(l0.vertices)				
-						
-						r00.left 		= min(p00[1], p01[1])
-						r00.right 	= max(p00[1], p01[1])
-						r00.bottom 	= min(p00[2], p01[2])
-						r00.top 		= max(p00[2], p01[2])
-						
-						
-						for (q00, q01) in PairIterator(l1.vertices)
-																					
-							r11.left 		= min(q00[1], q01[1])
-							r11.right 	= max(q00[1], q01[1])
-							r11.bottom 	= min(q00[2], q01[2])
-							r11.top 		= max(q00[2], q01[2])
-							
-							
-							if rectIntersection(r00,r11)
-								#print("\t $(r00)\n")
-								#print("\t\t $(r11)\n")
-								
-								A[1,1] = (p01[1]-p00[1])
-								A[2,2] = (q01[1]-q00[1])
-								A[3,1] = (p01[2]-p00[2])
-								A[4,2] = (q01[2]-q00[2])
-								B[1] = -p00[1]							
-								B[2] = -q00[1]
-								B[3] = -p00[2]
-								B[4] = -q00[2]
-								
-								try
-									X .= A\B
-									if 0 <= X[1] && X[1] < 1.0 && 0 <= X[2] && X[2] < 1
-										push!(intersects, (X[3], X[4], t))
-									end
-								catch
-									@warn "Parallel segments!"
-									X .= T(NaN)
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-	end
-	return nothing
-end
-
 function computeLevels(u, uth::T) where T <: Number
 	
 	# compute the level sets
-	cs = Makie.Contours.contours(1:size(u,1),1:size(u,2), u[:,:],[T(uth)])
+	cs = Makie.Contours.contours(1:size(u,1),1:size(u,2), u,[T(uth)])
 	
 	return cs
 end
@@ -449,25 +277,33 @@ end
 
 function find_cores(times; shape = (200, 200, 1, 3), uth = uth, dt = dt)
 	
-	cores = Vector{NTuple{3,Float32}}(undef,0)
-	
-	x = rand(Float32,shape...);
-	dx= similar(x);
-	
-	u = view( x,:,:,1,1)
-  du= view(dx,:,:,1,1)
-	
-	for t in ProgressBar(times)
-		
-		fname = @sprintf("%s/fenkar_%3d_%3d_%3d_%4d.dat",OUT_DIR,shape[1],shape[2],shape[3],t)
-		readFile!(x, dx, fname)
-		
-		cs0 = computeLevels(du, 0.0f0)
-		cs1 = computeLevels(u, Float32(uth))
-		
-		computeIntersects!(cores, cs0, cs1, Float32(t*dt));
+	# frames are independent: process them in parallel (julia -t auto),
+	# one read buffer per task, results stored per frame to keep time order
+	perFrame = Vector{Vector{NTuple{3,Float32}}}(undef, length(times))
+	pbar = ProgressBar(total = length(times))
+	plock = ReentrantLock()
+	chunks = Iterators.partition(eachindex(times), cld(length(times), Threads.nthreads()))
+	tasks = map(chunks) do idx
+		Threads.@spawn begin
+			x  = Array{Float32}(undef, shape...)
+			dx = similar(x)
+			u  = view( x,:,:,1,1)
+			du = view(dx,:,:,1,1)
+			for i in idx
+				t = times[i]
+				fname = @sprintf("%s/fenkar_%3d_%3d_%3d_%4d.dat",OUT_DIR,shape[1],shape[2],shape[3],t)
+				readFile!(x, dx, fname)
+				
+				cs0 = computeLevels(du, 0.0f0)
+				cs1 = computeLevels(u, Float32(uth))
+				
+				perFrame[i] = contourIntersections!(NTuple{3,Float32}[], cs0, cs1, Float32(t*dt))
+				lock(() -> update(pbar), plock)
+			end
+		end
 	end
-	return cores
+	foreach(wait, tasks)
+	return reduce(vcat, perFrame)
 end
 	
 function main()

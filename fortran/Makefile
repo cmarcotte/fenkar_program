@@ -17,8 +17,15 @@ FC        ?= gfortran
 BUILD     ?= release
 OPENMP    ?= 1
 VECREPORT ?= 0
-NTHREADS  ?= $(shell nproc 2>/dev/null || echo 1)
 RUNDIR    ?= ../data
+
+# Default thread count: physical cores sharing CPU0's L3 cache (e.g. one CCD on
+# Ryzen). The 2D grid fits in cache, and spreading threads across L3 domains or
+# onto SMT siblings was measured 2-3x slower. Falls back to nproc.
+NTHREADS  ?= $(shell lscpu -p=CORE,CACHE 2>/dev/null | grep -v '^\#' | \
+               awk -F'[,:]' 'NR==1{l3=$$NF} $$NF==l3{c[$$1]=1} END{if (length(c)) print length(c)}' \
+               | grep . || nproc 2>/dev/null || echo 1)
+OMP_ENV   ?= OMP_PROC_BIND=close OMP_PLACES=cores
 
 # `make` sets FC=f77 by default; treat that as "not set by the user".
 ifeq ($(origin FC),default)
@@ -100,11 +107,9 @@ $(BUILDDIR):
 	mkdir -p $@
 
 # Run from $(RUNDIR) so the program's hard-coded './out/' lands in $(RUNDIR)/out.
-# Large grids need an unlimited stack (automatic arrays in main).
 run: all
 	mkdir -p $(RUNDIR)/out
-	cd $(RUNDIR) && ulimit -s unlimited && \
-		OMP_NUM_THREADS=$(NTHREADS) $(abspath $(TARGET))
+	cd $(RUNDIR) && OMP_NUM_THREADS=$(NTHREADS) $(OMP_ENV) $(abspath $(TARGET))
 
 # MAQAO ONE View report against the profile build.
 oneview:
@@ -128,3 +133,4 @@ help:
 	@echo "Variables (current value):"
 	@echo "  FC=$(FC)  BUILD=$(BUILD)  OPENMP=$(OPENMP)  VECREPORT=$(VECREPORT)"
 	@echo "  NTHREADS=$(NTHREADS)  RUNDIR=$(RUNDIR)  EXTRA_FFLAGS=$(EXTRA_FFLAGS)"
+	@echo "  OMP_ENV=$(OMP_ENV)"
