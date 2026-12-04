@@ -1,0 +1,130 @@
+# Makefile for the OpenMP Fenton-Karma finite-difference solver.
+#
+#   make                  release build  -> build/release/fenkar (+ build/fenkar symlink)
+#   make debug            bounds/FPE-checked build -> build/debug/fenkar
+#   make profile          -O2 -g build for MAQAO/perf -> build/profile/fenkar
+#   make run              build + run from $(RUNDIR) (writes $(RUNDIR)/out/*.dat)
+#   make help             list targets and variables
+#
+# Variables may be overridden on the command line, e.g.
+#   make run NTHREADS=48 BUILD=release
+#   make FC=gfortran-14 VECREPORT=1
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+FC        ?= gfortran
+BUILD     ?= release
+OPENMP    ?= 1
+VECREPORT ?= 0
+NTHREADS  ?= $(shell nproc 2>/dev/null || echo 1)
+RUNDIR    ?= ../data
+
+# `make` sets FC=f77 by default; treat that as "not set by the user".
+ifeq ($(origin FC),default)
+  FC := gfortran
+endif
+
+VALID_BUILDS := release debug profile
+ifeq ($(filter $(BUILD),$(VALID_BUILDS)),)
+  $(error BUILD must be one of: $(VALID_BUILDS) (got '$(BUILD)'))
+endif
+
+# ---------------------------------------------------------------------------
+# Layout
+# ---------------------------------------------------------------------------
+SRCDIR   := src
+BUILDDIR := build/$(BUILD)
+TARGET   := $(BUILDDIR)/fenkar
+LINK     := build/fenkar
+
+# Order matters only for documentation; real ordering comes from the deps below.
+SRCS := $(SRCDIR)/fenkar.f90 $(SRCDIR)/main.f90
+OBJS := $(patsubst $(SRCDIR)/%.f90,$(BUILDDIR)/%.o,$(SRCS))
+
+# ---------------------------------------------------------------------------
+# Flags
+# ---------------------------------------------------------------------------
+# -Wno-tabs: the sources are tab-indented.
+FFLAGS_COMMON  := -ffree-line-length-none -Wall -Wno-tabs -J$(BUILDDIR)
+
+FFLAGS_release := -Ofast -march=native -funroll-loops
+FFLAGS_debug   := -O0 -g -fcheck=all -fbacktrace -ffpe-trap=invalid,zero,overflow -Wextra
+FFLAGS_profile := -O2 -g -march=native -fno-omit-frame-pointer
+
+FFLAGS  := $(FFLAGS_COMMON) $(FFLAGS_$(BUILD))
+LDFLAGS ?=
+
+ifeq ($(OPENMP),1)
+  FFLAGS  += -fopenmp
+  LDFLAGS += -fopenmp
+endif
+
+ifeq ($(VECREPORT),1)
+  FFLAGS += -fopt-info-vec-optimized
+endif
+
+# Allow extra user flags without clobbering the defaults: make EXTRA_FFLAGS=...
+FFLAGS += $(EXTRA_FFLAGS)
+
+# ---------------------------------------------------------------------------
+# Rules
+# ---------------------------------------------------------------------------
+.DEFAULT_GOAL := all
+.DELETE_ON_ERROR:
+.PHONY: all release debug profile run oneview clean help
+
+all: $(TARGET) $(LINK)
+
+release debug profile:
+	@$(MAKE) --no-print-directory BUILD=$@ all
+
+$(TARGET): $(OBJS)
+	$(FC) $(FFLAGS) -o $@ $^ $(LDFLAGS)
+
+# Convenience symlink to the most recently built variant.
+$(LINK): $(TARGET)
+	ln -sfn $(BUILD)/fenkar $@
+
+$(BUILDDIR)/%.o: $(SRCDIR)/%.f90 | $(BUILDDIR)
+	$(FC) $(FFLAGS) -c -o $@ $<
+
+# Module dependencies: main.f90 USEs module fenkar (fenkar.mod is written
+# alongside fenkar.o in $(BUILDDIR)).
+$(BUILDDIR)/main.o: $(BUILDDIR)/fenkar.o
+
+# Rebuild everything if the Makefile (and thus flags) change.
+$(OBJS): Makefile
+
+$(BUILDDIR):
+	mkdir -p $@
+
+# Run from $(RUNDIR) so the program's hard-coded './out/' lands in $(RUNDIR)/out.
+# Large grids need an unlimited stack (automatic arrays in main).
+run: all
+	mkdir -p $(RUNDIR)/out
+	cd $(RUNDIR) && ulimit -s unlimited && \
+		OMP_NUM_THREADS=$(NTHREADS) $(abspath $(TARGET))
+
+# MAQAO ONE View report against the profile build.
+oneview:
+	@$(MAKE) --no-print-directory BUILD=profile all
+	cd profiling && maqao oneview --create-report=one -c=./config.json \
+		-xp=./exp_oneview --replace -dbg=1
+
+clean:
+	rm -rf build
+
+help:
+	@echo "Targets:"
+	@echo "  all (default)  build BUILD variant -> build/<BUILD>/fenkar, symlink build/fenkar"
+	@echo "  release        same as 'make BUILD=release'"
+	@echo "  debug          checked build (-O0 -g -fcheck=all, FP traps)"
+	@echo "  profile        -O2 -g build for profilers"
+	@echo "  run            build and run from RUNDIR (output in RUNDIR/out)"
+	@echo "  oneview        MAQAO ONE View report using profiling/config.json"
+	@echo "  clean          remove build/"
+	@echo ""
+	@echo "Variables (current value):"
+	@echo "  FC=$(FC)  BUILD=$(BUILD)  OPENMP=$(OPENMP)  VECREPORT=$(VECREPORT)"
+	@echo "  NTHREADS=$(NTHREADS)  RUNDIR=$(RUNDIR)  EXTRA_FFLAGS=$(EXTRA_FFLAGS)"

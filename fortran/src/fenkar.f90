@@ -1,13 +1,14 @@
 MODULE fenkar
-
+	!$ use omp_lib
 	IMPLICIT NONE
 
 	! dimension of the state
 	! Note: when nx*ny*nz*nv >= (256*256*8*3) = 1572864: segfault
     	! extend stack size with `ulimit -s unlimited` at command line
-	INTEGER, PARAMETER	:: nx = 200
-	INTEGER, PARAMETER	:: ny = 200
-	INTEGER, PARAMETER	:: nz = 50
+	INTEGER, PARAMETER	:: nx = 512
+	INTEGER, PARAMETER	:: ny = 512
+	INTEGER, PARAMETER	:: nz = 1
+	INTEGER, PARAMETER:: nv = 3
 
 CONTAINS
 
@@ -15,8 +16,21 @@ CONTAINS
 	! !DESCRIPTION:
 	!	This function computes H(k*x) where H is a sigmoid of bias-tanh type
 	IMPLICIT NONE
-	REAL			:: x, k, Hkx
-	Hkx = 0.5*(1.0 + tanh(k*x))
+	REAL							:: x, k, Hkx
+!	IF ((x < 1.0/k) .AND. (x > -1.0/k)) THEN
+!		Hkx = 0.5*(1.0 + tanh(k*x))
+!	ELSEIF (x <= -1.0/k) THEN
+!		Hkx = 0.0
+!	ELSEIF (x >= 1.0/k) THEN
+!		Hkx = 1.0
+!	ENDIF
+	IF (x < 0.0) THEN
+		Hkx = 0.0
+	ELSEIF (x > 0.0) THEN
+		Hkx = 1.0
+	ELSEIF (x == 0.0) THEN
+		Hkx = 0.5
+	ENDIF
 	END FUNCTION H
 
 	SUBROUTINE init_state(x, p)
@@ -25,29 +39,37 @@ CONTAINS
 	IMPLICIT NONE
 
 	! !ARGUMENTS:
-	REAL, INTENT(inout)	:: x(nx,ny,nz,3)    ! Model state
-	REAL, INTENT(in)	:: p(13)
-	INTEGER				:: ix,iy,iz,iv
-	REAL				:: xx,yy,zz,th,pi
+	REAL, INTENT(inout)	:: x(nx,ny,nz,nv)    ! Model state
+	REAL, INTENT(in)		:: p(13)
+	INTEGER							:: ix,iy,iz,iv
+	REAL								:: xx,yy,zz,th,pi
 
 	pi = 4.0*atan(1.0)
 	!$omp parallel do collapse(3) private(ix,iy,iz,xx,yy,zz,th)
-	DO iz = 1,nz
+	DO ix = 1,nx
 		DO iy = 1,ny
-			DO ix = 1,nx
+			DO iz = 1,nz
 				zz = real(iz)/real(nz)
-				yy = real(iy)/real(ny) - 0.0
-				xx = real(ix)/real(nx) - 0.0
+				yy = real(iy)/real(ny) - 0.5
+				xx = real(ix)/real(nx) - 0.5
 				th = ATAN2(yy,xx)
-				x(ix,iy,iz,1) = 0.00 + 1.0*H(xx-0.7,10.0)
-				x(ix,iy,iz,2) = 1.00 - 1.0*H(yy-0.3,10.0)
-				x(ix,iy,iz,3) = 1.00 - 1.0*H(zz-0.5,2.0)
+				! cross-stim
+				!x(ix,iy,iz,1) = 0.00 + 1.0*H(xx-0.7,10.0)
+				!x(ix,iy,iz,2) = 1.00 - 1.0*H(yy-0.3,10.0)
+				!x(ix,iy,iz,3) = 1.00 - 1.0*H(zz-0.5,2.0)
+				! perturbed from rest
 				!x(ix,iy,iz,1) = 0.00 + 0.20*xx + 0.00*yy + 0.00*zz
 				!x(ix,iy,iz,2) = 1.00 - 0.00*xx - 0.20*yy - 0.00*zz
 				!x(ix,iy,iz,3) = 1.00 - 0.10*xx - 0.10*yy - 0.00*zz
-				!x(ix,iy,iz,1)	= cos(0.5*th)**2.0
-				!x(ix,iy,iz,2)	= 1.0 - 0.50*cos(0.5*th - (pi/3))**2.0
-				!x(ix,iy,iz,3) 	= 1.0 - 0.25*cos(0.5*th - (pi/3) + (pi/3)*zz)**2.0
+				! something like rotational perturbation from rest?
+				x(ix,iy,iz,1)	= cos(0.5*th)**2.0
+				x(ix,iy,iz,2)	= 1.0 - 0.50*cos(0.5*th - (pi/3))**2.0
+				x(ix,iy,iz,3) = 1.0 - 0.25*cos(0.5*th - (pi/3) + (pi/3)*zz)**2.0
+				! archimedean spiral-like init
+				!x(ix,iy,iz,1) = ???
+				!x(ix,iy,iz,2) = ???
+				!x(ix,iy,iz,3) = ???
+
 			END DO
 		END DO
 	END DO
@@ -59,7 +81,7 @@ CONTAINS
 
 	IMPLICIT NONE
 
-	REAL			:: x(nx,ny,nz,3) ! fields
+	REAL			:: x(nx,ny,nz,nv) ! fields
 	CHARACTER(len=36)	:: FNAME
 
 	PRINT *, 'Reading: ', FNAME
@@ -73,7 +95,7 @@ CONTAINS
 
 	IMPLICIT NONE
 
-	REAL			:: x(nx,ny,nz,3) ! fields
+	REAL			:: x(nx,ny,nz,nv) ! fields
 	CHARACTER(len=36)	:: FNAME
 
 	PRINT *, 'Writing: ', FNAME
@@ -83,23 +105,38 @@ CONTAINS
 
 	END SUBROUTINE write_state
 
+	SUBROUTINE write_state_der(x, dxdt, FNAME)
+
+	IMPLICIT NONE
+
+	REAL			:: x(nx,ny,nz,nv) ! fields
+	REAL			:: dxdt(nx,ny,nz,nv) ! fields
+	CHARACTER(len=36)	:: FNAME
+
+	PRINT *, 'Writing: ', FNAME
+	OPEN(99, FILE=FNAME, FORM="unformatted")
+	WRITE(99) x, dxdt
+	CLOSE(99)
+
+	END SUBROUTINE write_state_der
+
 	SUBROUTINE update_state(x, dxdt, dt)
 	!$ use omp_lib
 
 	IMPLICIT NONE
 
 	! !ARGUMENTS:
-	REAL, INTENT(in)	:: dxdt(nx,ny,nz,3) ! Time derivative
-	REAL, INTENT(inout)	:: x(nx,ny,nz,3)    ! Model state
-	REAL, INTENT(in)	:: dt
-	INTEGER			:: ix,iy,iz,iv
+	REAL, INTENT(in)		:: dxdt(nx,ny,nz,nv) ! Time derivative
+	REAL, INTENT(inout)	:: x(nx,ny,nz,nv)    ! Model state
+	REAL, INTENT(in)		:: dt
+	INTEGER							:: ix,iy,iz,iv
 
 	! spatial loop(s) go here; parallelize with OpenMP?
 	!$omp parallel do simd collapse(4)
 	DO iv=1,3
-		DO iz=1,nz
-			DO iy=1,ny
-				DO ix=1,nx
+		DO ix = 1,nx
+			DO iy = 1,ny
+				DO iz = 1,nz
 					x(ix,iy,iz,iv) = x(ix,iy,iz,iv) + dt * dxdt(ix,iy,iz,iv)
 				END DO
 			END DO
@@ -108,6 +145,49 @@ CONTAINS
 	!$omp end parallel do simd
 
 	END SUBROUTINE update_state
+
+	FUNCTION check_state(x, p) RESULT(cont)
+		IMPLICIT NONE
+
+	! !ARGUMENTS:
+		REAL, INTENT(in)	:: x(nx,ny,nz,nv) ! state
+		REAL, INTENT(in)	:: p(13)					! Model parameters
+		REAL							:: uv, u
+		INTEGER						:: ix,iy,iz
+		LOGICAL						:: cont					! whether to continue the sim
+		uv = p(12)
+		u = 0.0
+		!$omp parallel do reduction(max: u)
+			DO ix = 1,nx
+				DO iy = 1,ny
+					DO iz = 1,nz
+						u = MAX(x(ix,iy,iz,1), u)
+					END DO
+				END DO
+			END DO
+		!$omp end parallel do
+		IF (u > uv) THEN
+			cont = .TRUE.
+		ELSE
+			cont = .FALSE.
+		END IF
+	END FUNCTION check_state
+
+!	SUBROUTINE compute_cores(dxdt, x, p, t)
+!
+!	REAL, INTENT(in)		:: x(nx,ny,nz,nv)    	! Model state
+!	REAL, INTENT(in)		:: dxdt(nx,ny,nz,nv)	! Model derivative
+!	REAL                	:: gx(nx,ny,nz,nv,2)	! state gradients
+!	REAL, INTENT(in)		:: p(13)
+!	REAL								:: t
+!	INTEGER							:: ix,iy,iz,iv
+!	REAL, INTENT(out) 	:: cores(:)						! cores = (t1,x1,y1,c1,t2,x2,y2,c2,...)
+!
+!	DO iz = 1,nz
+!
+!	END DO
+!
+!	END SUBROUTINE compute_cores
 
 	SUBROUTINE fenkar_dxdt(dxdt, x, p, t)	! Would be nice for (dxdt,x,p,t) signature for varying model params
 
@@ -119,14 +199,14 @@ CONTAINS
 	IMPLICIT NONE
 
 	! !ARGUMENTS:
-	REAL, INTENT(out)	:: dxdt(nx,ny,nz,3) 	! Time derivative
-	REAL, INTENT(in)	:: x(nx,ny,nz,3)    	! Model state
+	REAL, INTENT(out)	:: dxdt(nx,ny,nz,nv) 	! Time derivative
+	REAL, INTENT(in)	:: x(nx,ny,nz,nv)    	! Model state
 	REAL, INTENT(in)	:: p(13)		! Model parameters
 	REAL, INTENT(in)	:: t    		! Model time
-	REAL			:: tsi, tv1m, tv2m, tvm, tvp, twm, twp
-	REAL			:: td, to, tr, xk, uc, uv, ucsi, dx, D
-	REAL			:: Isi, Iso, Ifi, Istim
-	INTEGER			:: ix,iy,iz
+	REAL							:: tsi, tv1m, tv2m, tvm, tvp, twm, twp
+	REAL							:: td, to, tr, xk, uc, uv, ucsi, dx, D
+	REAL							:: Isi, Iso, Ifi, Istim
+	INTEGER						:: ix,iy,iz
 
 	! assign model parameter values
 	tsi=p(1) 	!30.0
@@ -146,10 +226,10 @@ CONTAINS
 	D=0.0011/(dx*dx)! (cm^2/ms) /(cm^2) = 1/ms
 
 	! spatial loop(s) go here; parallelize with OpenMP?
-	!$omp parallel do collapse(3) private(ix,iy,iz,Iso,Isi,Ifi,tvm,Istim)
-	DO iz=1,nz
-		DO iy=1,ny
-			DO ix=1,nx
+	!$omp parallel do private(ix,iy,iz,Iso,Isi,Ifi,tvm,Istim)
+	DO ix = 1,nx
+		DO iy = 1,ny
+			DO iz = 1,nz
 
 				! Compute diffusion
 				! NOTE: this uses a simple no-flux condition (homogeneous von Neumann)
@@ -222,69 +302,3 @@ CONTAINS
 	END SUBROUTINE fenkar_dxdt
 
 END MODULE fenkar
-
-PROGRAM main
-
-!$ use omp_lib
-USE fenkar
-
-IMPLICIT NONE
-
-	REAL			:: dt, TT, t0	! time-step, time interval, initial time
-	REAL			:: t		! current time
-	INTEGER			:: it, Nt, wt	! iteration, time-steps, write interval
-	REAL			:: dxdt(nx,ny,nz,3), x(nx,ny,nz,3) ! fields
-	CHARACTER(len=36)	:: FNAME
-	CHARACTER(len=36)	:: FINIT
-	REAL			:: p(13)	! parameter vector
-	INTEGER			:: ix, iy, iz	! iteration
-
-	! set time step, time interval, and initial time
-	dt = 0.01	! [ms]
-	TT = 10.0
-	t0 = 0.00
-
-	! set number of time-steps
-	Nt = Int(ceiling(TT/dt))	! Use Ceil because dt_true < dt_in is okay, dt_true > dt_in is not
-	dt = TT/Nt				! update dt_in <- dt_true
-	wt = Int(ceiling(TT/dt))	! wt*dt == time interval
-
-	! print out how large the system is and how long we're integrating
-	!PRINT *, 'Domain is: (', nx, ', ', ny, ', ', nz, '), Timespan: ', TT, ', timestep: ', dt
-
-	! set initial conditions for x and t, set dxdt to zero
-	dxdt(:,:,:,:) = 0.0
-	p = (/ 30.0, 50.0, 19.6, 3.33, 41.0, 471.0, 0.25, 12.5, 33.0, 10.0, 0.13, 0.04, 0.85 /)
-	t = t0
-
-	WRITE (FINIT, '(A13,I3,A1,I3,A1,I3,A1,A4,A4)') './out/fenkar_', nx, '_', ny, '_', nz, '_', 'init', '.dat' ! 6+7+4+1+4+1+4+1+4+4=36
-	!CALL read_state(x, FINIT)
-	CALL init_state(x,p)
-
-	it=0
-	WRITE (FNAME, '(A13,I3,A1,I3,A1,I3,A1,I4,A4)') './out/fenkar_', nx, '_', ny, '_', nz, '_', int(it/wt), '.dat' ! 6+7+4+1+4+1+4+1+4+4=36
-	CALL write_state(x, FNAME)
-
-	! temporal loop goes here; this is serial (parallel-in-time solvers are a research project)
-	DO it=1,Nt
-
-		! evaluate update
-		CALL fenkar_dxdt(dxdt, x, p, t)		! compute time derivative
-
-		! update state and time
-		CALL update_state(x, dxdt, dt) 		!x = x + dxdt*dt
-		t = it*dt 				!t + dt
-
-		IF (mod(it,wt).EQ.0) THEN
-			! print progress
-			PRINT * , 't=', t!, 't+dt=', t+dt, ' (it-1)*dt=', (it-1)*dt
-
-			WRITE (FNAME, '(A13,I3,A1,I3,A1,I3,A1,I4,A4)') './out/fenkar_', nx, '_', ny, '_', nz, '_', int(it/wt), '.dat' ! 6+7+4+1+4+1+4+1+4+4=36
-			CALL write_state(x, FNAME)
-		END IF
-
-	END DO
-	! ending clean up
-	! ideally we would write the final state of x=(u,v,w) to a file
-
-END PROGRAM main

@@ -1,4 +1,5 @@
 using Plots, Printf, ProgressBars, Measures
+include(joinpath(@__DIR__, "..", "src", "common.jl"))
 gr()
 
 x = rand(Float32,200,200,50,3);
@@ -21,7 +22,7 @@ traces = []
 anim = Animation()
 for t in ProgressBar(0:100)
 	try
-		fname = @sprintf("./out/fenkar_200_200_ 50_%4d.dat",t);
+		fname = @sprintf("%s/fenkar_200_200_ 50_%4d.dat",OUT_DIR,t);
 		#print("Reading from $(fname):\n")
 		open(fname,"r") do io
 		       read!(io, x);
@@ -43,8 +44,8 @@ for t in ProgressBar(0:100)
 	catch
 	end
 end
-mp4(anim, "./heatmapsPlots.mp4", fps=10)
+mp4(anim, joinpath(DATA_DIR, "heatmapsPlots.mp4"), fps=10)
 
 
 plot(2.0.*(0:100), transpose(reduce(hcat, traces)), xlabel="\$ t \$ [ms]")
-savefig("./tracesPlots.pdf")
+savefig(joinpath(DATA_DIR, "tracesPlots.pdf"))

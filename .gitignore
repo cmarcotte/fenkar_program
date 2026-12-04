@@ -30,3 +30,18 @@
 *.exe
 *.out
 *.app
+
+# --- fenkar project layout ---
+# Fortran build tree (make -C fortran)
+fortran/build/
+# MAQAO experiment output and old build artifacts
+fortran/profiling/exp_oneview/
+fortran/profiling/old_build/
+
+# Simulation output and generated figures/movies/datasets
+data/*
+!data/.gitkeep
+!data/out/
+data/out/*
+!data/out/.gitkeep
+*.mp4
