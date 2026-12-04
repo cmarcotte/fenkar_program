@@ -23,7 +23,7 @@ IMPLICIT NONE
 	! set number of time-steps
 	Nt = Int(ceiling(TT/dt))	! Use Ceil because dt_true < dt_in is okay, dt_true > dt_in is not
 	dt = TT/Nt								! update dt_in <- dt_true
-	wt = Int(ceiling(5.0/dt))	! wt*dt == time interval
+	wt = Int(ceiling(1.0/dt))	! wt*dt == time interval
 
 	! print out how large the system is and how long we're integrating
 	!PRINT *, 'Domain is: (', nx, ', ', ny, ', ', nz, '), Timespan: ', TT, ', timestep: ', dt
@@ -59,15 +59,15 @@ IMPLICIT NONE
 			WRITE (FNAME, '(A13,I3,A1,I3,A1,I3,A1,I4,A4)') './out/fenkar_', nx, '_', ny, '_', nz, '_', int(it/wt), '.dat' ! 6+7+4+1+4+1+4+1+4+4=36
 !			CALL write_state(x, FNAME)
 			CALL write_state_der(x, dxdt, FNAME)
-			
+
 			cont = check_state(x, p)
 		END IF
 		IF (cont.EQV..FALSE.) exit
-		
+
 		! update state and time
 		CALL update_state(x, dxdt, dt) 		!x = x + dxdt*dt
 		t = it*dt 				!t + dt
-		
+
 	END DO
 	! ending clean up
 	! ideally we would write the final state of x=(u,v,w) to a file
