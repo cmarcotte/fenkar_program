@@ -20,7 +20,7 @@ IMPLICIT NONE
 
 	! set time step, time interval, and initial time
 	dt = 0.01	! [ms]
-	TT = 10000.0
+	TT = 1000.0
 	t0 = 0.00
 
 	! set number of time-steps
@@ -50,12 +50,12 @@ IMPLICIT NONE
 	p = (/ 29.0, 12.0,  2.0,  3.3,100.0,1000.0, 0.36,  5.0, 33.0, 15.0, 0.13, 0.04, 0.7 /)
   t = t0
 
-	WRITE (FINIT, '(A13,I3,A1,I3,A1,I3,A1,A4,A4)') './out/fenkar_', nx, '_', ny, '_', nz, '_', 'init', '.dat' ! 6+7+4+1+4+1+4+1+4+4=36
+	WRITE (FINIT, '(A13,I3,A1,I3,A1,I3,A1,A4,A4)') './fenkar_', nx, '_', ny, '_', nz, '_', 'init', '.dat' ! 6+7+4+1+4+1+4+1+4+4=36
 	!CALL read_state(x, FINIT)
 	CALL init_state(x,p)
 
 	! one HDF5 file per run, holding all parameters and every frame
-	WRITE (FOUT, '(A,I0,A,I0,A,I0,A)') './out/fenkar_', nx, '_', ny, '_', nz, '.h5'
+	WRITE (FOUT, '(A,I0,A,I0,A,I0,A)') './fenkar_', nx, '_', ny, '_', nz, '.h5'
 	PRINT *, 'Writing: ', TRIM(FOUT)
 	CALL h5_run_open(TRIM(FOUT), p, dt, wt*dt, wt, TT, t0)
 

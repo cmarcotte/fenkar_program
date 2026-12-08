@@ -3,7 +3,7 @@
 #   make                  release build  -> build/release/fenkar (+ build/fenkar symlink)
 #   make debug            bounds/FPE-checked build -> build/debug/fenkar
 #   make profile          -O2 -g build for MAQAO/perf -> build/profile/fenkar
-#   make run              build + run from $(RUNDIR) (writes $(RUNDIR)/out/fenkar_<nx>_<ny>_<nz>.h5)
+#   make run              build + run from $(RUNDIR) (writes $(RUNDIR)/fenkar_<nx>_<ny>_<nz>.h5)
 #                         write interval in ms: make run INTERVAL=10 (default 5.0)
 #   make help             list targets and variables
 #
@@ -119,9 +119,9 @@ $(OBJS): Makefile
 $(BUILDDIR):
 	mkdir -p $@
 
-# Run from $(RUNDIR) so the program's hard-coded './out/' lands in $(RUNDIR)/out.
+# Run from $(RUNDIR) so the output appears there
 run: all
-	mkdir -p $(RUNDIR)/out
+	mkdir -p $(RUNDIR)/
 	cd $(RUNDIR) && OMP_NUM_THREADS=$(NTHREADS) $(OMP_ENV) $(abspath $(TARGET)) $(INTERVAL)
 
 # MAQAO ONE View report against the profile build.

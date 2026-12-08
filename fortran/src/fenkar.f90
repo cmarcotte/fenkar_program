@@ -4,9 +4,9 @@ MODULE fenkar
 
 	! dimension of the state
 	! (state arrays are allocated on the heap in main, so no `ulimit -s` change is needed)
-	INTEGER, PARAMETER	:: nx = 512
-	INTEGER, PARAMETER	:: ny = 512
-	INTEGER, PARAMETER	:: nz = 1
+	INTEGER, PARAMETER	:: nx = 128
+	INTEGER, PARAMETER	:: ny = 128
+	INTEGER, PARAMETER	:: nz = 128
 	INTEGER, PARAMETER	:: nv = 3
 
 	! spatial discretization (also written to the HDF5 output)
