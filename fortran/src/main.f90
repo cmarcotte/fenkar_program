@@ -6,9 +6,11 @@ USE fenkar_h5
 
 IMPLICIT NONE
 
-	REAL							:: dt, TT, t0	! time-step, time interval, initial time
+	REAL							:: dt, TT, t0, interval	! time-step, time span, initial time, write interval [ms]
 	REAL							:: t		! current time
 	INTEGER						:: it, Nt, wt	! iteration, time-steps, write interval
+	INTEGER						:: ios			! I/O status
+	CHARACTER(len=32)			:: arg			! command-line argument (write interval, ms)
 	REAL, ALLOCATABLE			:: dxdt(:,:,:,:), x(:,:,:,:) ! fields (heap: no stack-size limit)
 	CHARACTER(len=64)			:: FOUT	! HDF5 output file (one per run)
 	CHARACTER(len=36)			:: FINIT
@@ -18,13 +20,23 @@ IMPLICIT NONE
 
 	! set time step, time interval, and initial time
 	dt = 0.01	! [ms]
-	TT = 20000.0
+	TT = 10000.0
 	t0 = 0.00
 
 	! set number of time-steps
 	Nt = Int(ceiling(TT/dt))	! Use Ceil because dt_true < dt_in is okay, dt_true > dt_in is not
 	dt = TT/Nt								! update dt_in <- dt_true
-	wt = Int(ceiling(3.0/dt))	! wt*dt == time interval
+	! write interval [ms]: command-line argument 1, default 5.0
+	interval = 5.0
+	CALL GET_COMMAND_ARGUMENT(1, arg)
+	IF (LEN_TRIM(arg) .GT. 0) THEN
+		READ(arg, *, IOSTAT=ios) interval
+		IF (ios .NE. 0) THEN
+			PRINT *, 'Could not parse interval ''', TRIM(arg), '''; using 5.0 ms'
+			interval = 5.0
+		END IF
+	END IF
+	wt = Int(ceiling(interval/dt))	! wt*dt == time interval
 
 	! print out how large the system is and how long we're integrating
 	!PRINT *, 'Domain is: (', nx, ', ', ny, ', ', nz, '), Timespan: ', TT, ', timestep: ', dt

@@ -10,7 +10,8 @@ MODULE fenkar_h5
 	!	         numerics:  dt, dt_write, write_every, TT, t0, dx, D, nx, ny, nz, nv
 	!
 	! Frames are appended along the last (unlimited) dimension, one chunk per frame,
-	! and the file is flushed after every frame so partial runs remain readable.
+	! compressed with shuffle + deflate(4), and the file is flushed after every frame
+	! so partial runs remain readable.
 
 	USE hdf5
 	USE fenkar, ONLY: nx, ny, nz, nv, dh, Diff, pnames
@@ -104,6 +105,8 @@ CONTAINS
 		CALL h5screate_simple_f(rank, dims, space, err, maxdims);			CALL check(err, name)
 		CALL h5pcreate_f(H5P_DATASET_CREATE_F, plist, err);				CALL check(err, name)
 		CALL h5pset_chunk_f(plist, rank, chunk, err);						CALL check(err, name)
+		CALL h5pset_shuffle_f(plist, err);								CALL check(err, name)
+		CALL h5pset_deflate_f(plist, 4, err);							CALL check(err, name)
 		CALL h5dcreate_f(file_id, name, H5T_NATIVE_REAL, space, dset, err, plist); CALL check(err, name)
 		CALL attr_str(dset, 'description', desc)
 		CALL h5pclose_f(plist, err); CALL h5sclose_f(space, err)

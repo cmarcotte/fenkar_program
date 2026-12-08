@@ -4,6 +4,7 @@
 #   make debug            bounds/FPE-checked build -> build/debug/fenkar
 #   make profile          -O2 -g build for MAQAO/perf -> build/profile/fenkar
 #   make run              build + run from $(RUNDIR) (writes $(RUNDIR)/out/fenkar_<nx>_<ny>_<nz>.h5)
+#                         write interval in ms: make run INTERVAL=10 (default 5.0)
 #   make help             list targets and variables
 #
 # Variables may be overridden on the command line, e.g.
@@ -25,6 +26,8 @@ RUNDIR    ?= ../data
 NTHREADS  ?= $(shell lscpu -p=CORE,CACHE 2>/dev/null | grep -v '^\#' | \
                awk -F'[,:]' 'NR==1{l3=$$NF} $$NF==l3{c[$$1]=1} END{if (length(c)) print length(c)}' \
                | grep . || nproc 2>/dev/null || echo 1)
+# HDF5 write interval [ms], passed to the program as command-line argument 1.
+INTERVAL  ?= 5.0
 OMP_ENV   ?= OMP_PROC_BIND=close OMP_PLACES=cores
 
 # `make` sets FC=f77 by default; treat that as "not set by the user".
@@ -119,7 +122,7 @@ $(BUILDDIR):
 # Run from $(RUNDIR) so the program's hard-coded './out/' lands in $(RUNDIR)/out.
 run: all
 	mkdir -p $(RUNDIR)/out
-	cd $(RUNDIR) && OMP_NUM_THREADS=$(NTHREADS) $(OMP_ENV) $(abspath $(TARGET))
+	cd $(RUNDIR) && OMP_NUM_THREADS=$(NTHREADS) $(OMP_ENV) $(abspath $(TARGET)) $(INTERVAL)
 
 # MAQAO ONE View report against the profile build.
 oneview:
@@ -136,11 +139,11 @@ help:
 	@echo "  release        same as 'make BUILD=release'"
 	@echo "  debug          checked build (-O0 -g -fcheck=all, FP traps)"
 	@echo "  profile        -O2 -g build for profilers"
-	@echo "  run            build and run from RUNDIR (output in RUNDIR/out)"
+	@echo "  run            build and run from RUNDIR (output in RUNDIR/out; INTERVAL=5.0 ms)"
 	@echo "  oneview        MAQAO ONE View report using profiling/config.json"
 	@echo "  clean          remove build/"
 	@echo ""
 	@echo "Variables (current value):"
 	@echo "  FC=$(FC)  BUILD=$(BUILD)  OPENMP=$(OPENMP)  VECREPORT=$(VECREPORT)"
-	@echo "  NTHREADS=$(NTHREADS)  RUNDIR=$(RUNDIR)  EXTRA_FFLAGS=$(EXTRA_FFLAGS)"
+	@echo "  NTHREADS=$(NTHREADS)  RUNDIR=$(RUNDIR)  EXTRA_FFLAGS=$(EXTRA_FFLAGS)  INTERVAL=$(INTERVAL)"
 	@echo "  OMP_ENV=$(OMP_ENV)"
