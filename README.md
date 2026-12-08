@@ -9,10 +9,13 @@ fortran/            solver
   src/main.f90        PROGRAM main (time loop, parameters)
   Makefile
   profiling/          MAQAO ONE View config
-julia/              analysis + plotting
+julia/              analysis + plotting: local package FenkarAnalysis
   Project.toml, Manifest.toml
-  src/common.jl       shared helpers (openRun/readFrame!, contourIntersections!, DATA_DIR, OUT_DIR)
-  scripts/*.jl
+  src/FenkarAnalysis.jl  module definition and exports
+  src/runs.jl            reading runs (openRun, readFrame!, mapFrames, ...), writing outputs
+  src/cores.jl           core tracking (contourIntersections!, findCores)
+  src/movies.jl          Makie helpers (FrameSource, coresOverlay!, recordRun, ...)
+  scripts/*.jl           command-line entry points
 data/               simulation output (data/out/*.h5) and generated figures/movies (gitignored)
 ```
 
@@ -53,26 +56,40 @@ the same grid size), flushed after every frame so it can be read while the run i
 | `/params` | attributes: model parameters `tsi tv1m tv2m tvp twm twp td to tr xk uc uv ucsi` (and the vector `p`), numerics `dt dt_write write_every TT t0 dx D nx ny nz nv` |
 
 Dimensions are listed in Fortran/Julia order; C and Python (h5py) see them reversed.
-Earlier versions wrote one Fortran unformatted file per frame (`fenkar_<nx>_<ny>_<nz>_<k>.dat`);
-`readFile!` in `julia/src/common.jl` still reads those.
 
 ## Julia
+The `julia/` directory is a local package, `FenkarAnalysis`. Scripts load it with `using FenkarAnalysis`
+and are run from the repository root with `--project=julia`:
 ```sh
 julia --project=julia -e 'using Pkg; Pkg.instantiate()'   # once
-julia -t auto --project=julia julia/scripts/sampling_turb_near_cores.jl
+julia -t auto --project=julia julia/scripts/find_cores.jl data/out/fenkar_512_512_1.h5
 ```
-`sampling_turb_near_cores.jl` and `find_cores` in `readData_makie.jl` process frames in parallel,
-so start Julia with threads (`-t auto` or `-t 8`).
+Every script takes the run file first, then an optional output path (default `data/<run>_<suffix>`)
+and an optional frame range `a:b` or `a:s:b` (default: all frames):
 
-Reading a run:
+| script | output |
+|--------|--------|
+| `find_cores.jl run.h5 [out.h5] [frames]` | cores (`u = 0.5` / `du/dt = 0` contour intersections): `/dat` = t [ms], x [cm], y [cm] |
+| `sampling_turb_near_cores.jl run.h5 [out.h5] [frames]` | 3x3 stencils of (u, v, w, du, dv, dw) at each core |
+| `rand_sample_2d.jl run.h5 [out.h5] [frames]` | samples at random grid points: `/pos`, `/fea` |
+| `plot_rand_samples.jl samples.h5 [out.png]` | space-time scatter of `rand_sample_2d.jl` output |
+| `make_movie.jl <heatmaps\|volume\|cores\|phase> run.h5 [out.mp4] [frames]` | movie (GLMakie) |
+| `plot_spacetime.jl run.h5 [out.png] [frames]` | u isosurface over (x, y, t) |
+| `plot_traces.jl run.h5 [out.png] [i,j[,k]] [frames]` | u, v, w time series at one grid point |
+
+The `find_cores`, `sampling` and `rand_sample` scripts process frames in parallel (`mapFrames`), so
+start Julia with threads (`-t auto`). The HDF5 outputs contain `/params` (copied from the run) and
+store the column layout of each table in a `columns` attribute.
+
+Interactive use:
 ```julia
-include("julia/src/common.jl")
+using FenkarAnalysis                          # julia --project=julia
 openRun(runFile(512, 512, 1)) do run          # or openRun("path/to/run.h5")
-    x = zeros(Float32, frameShape(run)); dx = similar(x)
-    readFrame!(x, dx, run, 10)               # frame 10, at time run.t[10] ms
+    x = allocFrame(run); dx = allocFrame(run)
+    readFrame!(x, dx, run, 10)                # frame 10, at time run.t[10] ms
+    cores = findCores(x[:, :, 1, 1], dx[:, :, 1, 1])   # (x, y) in grid units
     run.params["dt_write"], run.params["uc"]  # any parameter
 end
 ```
-`sampling_turb_near_cores.jl [run.h5] [out.h5]` writes `/dat` (samples; column layout in its
-`columns` attribute), `/params` (copied from the run) and `/sampling` (contour levels, source, frames).
-Scripts locate the data directory via `julia/src/common.jl`, so they can be run from any directory.
+Movies bind Makie plots to a `FrameSource`; see the examples in `julia/src/movies.jl` and
+`julia/scripts/make_movie.jl`. The module only depends on Makie; load `GLMakie` for rendering.

@@ -1,16 +1,16 @@
 # Sample the 3x3 neighbourhood of (u, v, w) and their time derivatives at every
-# intersection of the u = U_LEVEL and du/dt = 0 contours (spiral-core candidates),
-# for every frame of a simulation run.
+# intersection of the u = U_LEVEL and du/dt = DU_LEVEL contours (spiral-core
+# candidates, see `findCores`), for every frame of a simulation run.
 #
-#   julia -t auto --project=julia julia/scripts/sampling_turb_near_cores.jl [run.h5] [out.h5]
+#   julia -t auto --project=julia julia/scripts/sampling_turb_near_cores.jl run.h5 [out.h5] [frames]
+#
+# If no output file is given it defaults to data/<run>_sampling.h5; `frames` is
+# a range a:b or a:s:b (default: all frames).
 #
 # Output (HDF5): /dat (see `COLUMNS`), /params (all run parameters, copied from
 # the run file), /sampling (contour levels, source file, frame count).
-using Printf, Makie, HDF5
-include(joinpath(@__DIR__, "..", "src", "common.jl"))
+using Printf, HDF5, FenkarAnalysis
 
-const U_LEVEL = 0.13f0       # u contour level
-const DU_LEVEL = 0.0f0       # du/dt contour level
 const COLUMNS = "t, x, y, u[3x3], v[3x3], w[3x3], du[3x3], dv[3x3], dw[3x3]; t in ms, x/y in cm; " *
     "stencils ordered (q-1,p-1),(q,p-1),(q+1,p-1),(q-1,p),...,(q+1,p+1)"
 
@@ -48,92 +48,47 @@ function toMatrix(data)
     return out
 end
 
-function writeToHDF5(out::AbstractMatrix, file::String, run::FenkarRun, frames)
-    h5open(file, "w") do f
-        f["dat"] = out
-        HDF5.attributes(f["dat"])["columns"] = COLUMNS
-        writeParams(f, run.params)
-        writeParams(
-            f, Dict{String, Any}();
-            name = "sampling",
-            source = abspath(run.path),
-            u_level = U_LEVEL,
-            du_level = DU_LEVEL,
-            first_frame = first(frames),
-            last_frame = last(frames),
-            nframes = length(frames),
-        )
-    end
-    return out
-end
-
 # 3x3 stencil of field k around grid point (q, p), column-major order.
 stencil(a, q, p, k) = ntuple(i -> a[q + mod(i - 1, 3) - 1, p + div(i - 1, 3) - 1, 1, k], 9)
+samples(a, q, p) = LocalSamples{9, Float32}(stencil(a, q, p, 1), stencil(a, q, p, 2), stencil(a, q, p, 3))
 
-# Sample all contour intersections in one frame.
-function sampleFrame!(pts, x, dx, t, shape, dh)
-    empty!(pts)
-    u = @view x[:, :, 1, 1]
-    du = @view dx[:, :, 1, 1]
-    # level sets
-    cs0 = Makie.Contours.contours(1:shape[1], 1:shape[2], u, [U_LEVEL])
-    cs1 = Makie.Contours.contours(1:shape[1], 1:shape[2], du, [DU_LEVEL])
-    intersects = sort!(contourIntersections!(NTuple{2, Float32}[], cs0, cs1))
-    for pt in intersects
-        # form the spacetime points and samples per intersection
+# Sample all cores in one frame whose 3x3 stencil lies inside the grid.
+function sampleFrame(x, dx, t, dh)
+    nx, ny = size(x, 1), size(x, 2)
+    pts = Point{9, Float32}[]
+    for pt in findCores(view(x, :, :, 1, 1), view(dx, :, :, 1, 1))
         q = Int(round(pt[1]))
         p = Int(round(pt[2]))
-        if q - 1 >= 1 && q + 1 <= shape[1] && p - 1 >= 1 && p + 1 <= shape[2]
-            STC = SpaceTimeCoords((pt[1] * dh, pt[2] * dh), t)
-            StateSamples = LocalSamples{9, Float32}(
-                stencil(x, q, p, 1),
-                stencil(x, q, p, 2),
-                stencil(x, q, p, 3),
-            )
-            DerivSamples = LocalSamples{9, Float32}(
-                stencil(dx, q, p, 1),
-                stencil(dx, q, p, 2),
-                stencil(dx, q, p, 3),
-            )
-            push!(pts, Point{9, Float32}(STC, StateSamples, DerivSamples))
+        if 2 <= q <= nx - 1 && 2 <= p <= ny - 1
+            stc = SpaceTimeCoords((pt[1] * dh, pt[2] * dh), t)
+            push!(pts, Point{9, Float32}(stc, samples(x, q, p), samples(dx, q, p)))
         end
     end
     return pts
 end
 
 function (@main)(ARGS)
-
-    runPath = length(ARGS) >= 1 ? ARGS[1] : runFile(512, 512, 1)
-    outPath = length(ARGS) >= 2 ? ARGS[2] : joinpath(DATA_DIR, "sampling_turb_near_cores_5.h5")
+    length(ARGS) >= 1 || error("usage: sampling_turb_near_cores.jl <run.h5> [out.h5] [frames]")
+    runPath = ARGS[1]
+    outPath = get(ARGS, 2, outputPath(runPath, "sampling.h5"))
 
     openRun(runPath) do run
-        shape = frameShape(run)
-        dh = Float32(run.params["dx"])   # grid spacing [cm], from the run
-        frames = 1:nframes(run)
-        @printf("%s: %d frames, grid %s, dt_write = %g ms\n", runPath, length(frames), shape[1:3], run.params["dt_write"])
+        frames = parseFrames(get(ARGS, 3, nothing), run)
+        dh = gridSpacing(run)
+        @printf("%s: %d frames, grid %s, dt_write = %g ms\n",
+            runPath, length(frames), frameShape(run)[1:3], run.params["dt_write"])
 
-        # frames are independent: process them in parallel (julia -t auto),
-        # one read buffer per task, results stored per frame to keep time order
-        perFrame = Vector{Vector{Point{9, Float32}}}(undef, length(frames))
-        chunks = Iterators.partition(eachindex(frames), cld(length(frames), Threads.nthreads()))
-        tasks = map(chunks) do idx
-            Threads.@spawn begin
-                x = Array{Float32, 4}(undef, shape...)
-                dx = Array{Float32, 4}(undef, shape...)
-                for i in idx
-                    k = frames[i]
-                    readFrame!(x, dx, run, k)
-                    perFrame[i] = sampleFrame!(Point{9, Float32}[], x, dx, run.t[k], shape, dh)
-                end
-            end
+        perFrame = mapFrames((x, dx, k) -> sampleFrame(x, dx, run.t[k], dh), run, frames)
+        data = reduce(vcat, perFrame; init = Point{9, Float32}[])
+
+        h5open(outPath, "w") do f
+            writeTable(f, "dat", toMatrix(data); columns = COLUMNS)
+            writeParams(f, run.params)
+            writeParams(f; name = "sampling", source = abspath(run.path),
+                u_level = U_LEVEL, du_level = DU_LEVEL,
+                first_frame = first(frames), last_frame = last(frames), nframes = length(frames))
         end
-        foreach(wait, tasks)
-        data = reduce(vcat, perFrame)
-
-        writeToHDF5(toMatrix(data), outPath, run, frames)
         @printf("wrote %d samples to %s\n", length(data), outPath)
     end
-
     return nothing
-
 end

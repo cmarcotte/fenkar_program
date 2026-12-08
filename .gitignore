@@ -45,3 +45,7 @@ data/*
 data/out/*
 !data/out/.gitkeep
 *.mp4
+
+# C++ (deal.II) build tree and run output
+cpp/build*/
+cpp/output/

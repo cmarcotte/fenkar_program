@@ -1,46 +1,43 @@
-using Printf, ProgressBars, DelimitedFiles, GLMakie, LinearAlgebra, HDF5
-include(joinpath(@__DIR__, "..", "src", "common.jl"))
+# Sample (u, v, w) and their time derivatives at uniformly random grid points
+# of every frame of a 2-D run.
+#
+#   julia -t auto --project=julia julia/scripts/rand_sample_2d.jl run.h5 [out.h5] [frames]
+#
+# Output (HDF5, default data/<run>_rand_samp.h5): /pos (t [ms], x [cm], y [cm]),
+# /fea (u, v, w, du, dv, dw), /params (run parameters). Plot with plot_rand_samples.jl.
+using Printf, HDF5, FenkarAnalysis
 
-function main()
+const SAMPLE_FRACTION = 1e-3    # samples per frame, relative to nx*ny*nz*nv
 
-	shape = (512,512,1,3)
-	run = openRun(runFile(shape[1], shape[2], shape[3]))
-	times = 1:nframes(run)
-	dh = Float32(run.params["dx"])		# grid spacing [cm]
-	
-	x = rand(Float32,shape...);
-	dx= similar(x);
-	
-	nsamples = Int(round(1e-3 * prod(shape)))
-	
-	pos = Matrix{Float32}(undef, length(times)*nsamples, 3)
-	fea = Matrix{Float32}(undef, length(times)*nsamples, 6)
-	
-	for t in ProgressBar(times)
-		
-		readFrame!(x, dx, run, t)
-		
-		for n in 1:nsamples
-			positions = (t,(rand(1:shape[n]) for n in 1:2)...)
-			features = (
-									(x[positions[2:end]...,1,n] for n in 1:3)...,
-								 	(dx[positions[2:end]...,1,n] for n in 1:3)...
-								 )
-			pos[nsamples*(t-1)+n,:] .= (run.t[t], dh*positions[2], dh*positions[3])
-			fea[nsamples*(t-1)+n,:] .= features
-		end
-		
-	end
-		
-	h5open("/media/data/core datasets/turbulent_rand_samp_extended.h5", "w") do f
-		f["pos"] = pos		# (t [ms], x [cm], y [cm])
-		f["fea"] = fea		# (u, v, w, du, dv, dw)
-		writeParams(f, run.params; source = abspath(run.path))
-	end
-	close(run)
-	
-	return nothing
+function (@main)(ARGS)
+    length(ARGS) >= 1 || error("usage: rand_sample_2d.jl <run.h5> [out.h5] [frames]")
+    runPath = ARGS[1]
+    outPath = get(ARGS, 2, outputPath(runPath, "rand_samp.h5"))
+
+    openRun(runPath) do run
+        frames = parseFrames(get(ARGS, 3, nothing), run)
+        shape = frameShape(run)
+        dh = gridSpacing(run)
+        nsamples = round(Int, SAMPLE_FRACTION * prod(shape))
+
+        perFrame = mapFrames(run, frames) do x, dx, k
+            pos = Matrix{Float32}(undef, nsamples, 3)
+            fea = Matrix{Float32}(undef, nsamples, 6)
+            for n in 1:nsamples
+                i, j = rand(1:shape[1]), rand(1:shape[2])
+                pos[n, :] .= (run.t[k], dh * i, dh * j)
+                fea[n, 1:3] .= x[i, j, 1, :]
+                fea[n, 4:6] .= dx[i, j, 1, :]
+            end
+            (pos, fea)
+        end
+
+        h5open(outPath, "w") do f
+            writeTable(f, "pos", reduce(vcat, first.(perFrame)); columns = "t, x, y; t in ms, x/y in cm")
+            writeTable(f, "fea", reduce(vcat, last.(perFrame)); columns = "u, v, w, du, dv, dw")
+            writeParams(f, run.params; source = abspath(run.path))
+        end
+        @printf("wrote %d samples to %s\n", nsamples * length(frames), outPath)
+    end
+    return nothing
 end
-
-main()
-
